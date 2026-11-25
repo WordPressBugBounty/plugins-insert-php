@@ -7,27 +7,31 @@ jQuery(document).ready( function($) {
     // Импортировать выбранный сниппет из списка
     $( '.wbcr-inp-enable-snippet-button' ).click( function() {
         if ( confirm(winp_snippet_library.is_import) ) {
-            if ($(this).hasClass('disabled')) return;
+            var button = $(this);
+            if (button.hasClass('disabled')) return;
 
-            $(this).addClass('disabled');
+            button.addClass('disabled');
 
             $.post(
                 ajaxurl,
                 {
                     action: 'winp_snippet_create',
                     winp_ajax_custom_list_nonce: $('#winp_ajax_custom_list_nonce').val(),
-                    snippet_id: $(this).data('snippet'),
-					common: $(this).data('common')
+                    snippet_id: button.data('snippet'),
+					common: button.data('common')
                 },
                 function(data) {
                     if (data) {
                         window.location = 'post.php?post=' + data + '&action=edit';
                     } else {
-                        $( '.wbcr-inp-enable-snippet-button' ).removeClass('disabled');
+                        button.removeClass('disabled');
                         alert(winp_snippet_library.import_failed);
                     }
                 }
-            );
+            ).fail(function() {
+                button.removeClass('disabled');
+                alert(winp_snippet_library.import_failed);
+            });
         }
     });
     
@@ -48,10 +52,11 @@ jQuery(document).ready( function($) {
     // Удалить выбранный сниппет из списка
     $( '.wbcr-inp-delete-snippet-button' ).click( function() {
         if ( confirm(winp_snippet_library.is_delete) ) {
-            if ($(this).hasClass('disabled')) return;
+            var button = $(this);
+            if (button.hasClass('disabled')) return;
 
-            $(this).addClass('disabled');
-            var snippet_id = $(this).data('snippet');
+            button.addClass('disabled');
+            var snippet_id = button.data('snippet');
 
             $.post(
                 ajaxurl,
@@ -64,11 +69,14 @@ jQuery(document).ready( function($) {
                     if (data) {
                         window.location.reload();
                     } else {
-                        $( '.wbcr-inp-enable-snippet-button' ).removeClass('disabled');
+                        button.removeClass('disabled');
                         alert(winp_snippet_library.delete_failed);
                     }
                 }
-            );
+            ).fail(function() {
+                button.removeClass('disabled');
+                alert(winp_snippet_library.delete_failed);
+            });
         }
     });
 });

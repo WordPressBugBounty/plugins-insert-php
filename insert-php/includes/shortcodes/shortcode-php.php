@@ -78,6 +78,10 @@ class WINP_SnippetShortcodePhp extends WINP_SnippetShortcode {
 		$buffer_level = ob_get_level();
 		ob_start();
 
+		$this->context_depths[] = WINP_Error_Handler::get_context_depth();
+
+		WINP_Execute_Snippet::begin_run( $id, $snippet );
+
 		try {
 			eval( $snippet_content );
 
@@ -87,14 +91,20 @@ class WINP_SnippetShortcodePhp extends WINP_SnippetShortcode {
 			}
 
 			$snippet_output = ob_get_clean();
+			WINP_Execute_Snippet::end_run( true );
+
 			return false !== $snippet_output ? $snippet_output : '';
 		} catch ( Throwable $exception ) {
+			WINP_Execute_Snippet::end_run( false );
+
 			while ( ob_get_level() > $buffer_level ) {
 				ob_end_clean();
 			}
 
-			return WINP_Error_Handler::handle_exception( $exception );
+			return $this->render_runtime_error( $exception );
 		} finally {
+			array_pop( $this->context_depths );
+
 			// Clear snippet context after execution.
 			WINP_Error_Handler::clear_current_snippet();
 		}

@@ -1,6 +1,24 @@
+#winp-snippet-library .wbcr-inp-enable-snippet-button,
+#winp-snippet-library .wbcr-inp-delete-snippet-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
 #winp-snippet-library .wbcr-inp-enable-snippet-button .dashicons,
 #winp-snippet-library .wbcr-inp-delete-snippet-button .dashicons {
-  margin-top: 4px;
+  margin: 0;
+  line-height: 1;
+}
+#winp-snippet-library .winp-library-video-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+#winp-snippet-library .winp-library-video-button .dashicons {
+  font-size: 16px;
+  width: 16px;
+  height: 16px;
+  line-height: 1;
 }
 #winp-snippet-library .wbcr-inp-snippet-type-label {
   display: inline-block;

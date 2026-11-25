@@ -48,8 +48,33 @@ function winp_uninstall() {
 		unregister_taxonomy( $taxonomy );
 	}
 
+	$upload_dir = wp_upload_dir( null, false );
+	$css_js_dir = $upload_dir['basedir'] . '/winp-css-js';
+
+	if ( is_dir( $css_js_dir ) ) {
+		foreach ( [ '*.css', '*.js', 'index.php' ] as $pattern ) {
+			foreach ( (array) glob( $css_js_dir . '/' . $pattern ) as $file ) {
+				wp_delete_file( $file );
+			}
+		}
+
+		if ( ! function_exists( 'WP_Filesystem' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+		}
+		global $wp_filesystem;
+		if ( WP_Filesystem() ) {
+			$wp_filesystem->rmdir( $css_js_dir );
+		}
+	}
+
 	// Remove plugin options.
 	$wpdb->query( "DELETE FROM {$wpdb->prefix}options WHERE option_name LIKE 'wbcr_inp_%';" );
+
+	foreach ( [ 'winp_pending_error_notices', 'winp_emailed_errors', 'winp_dismissed_notices' ] as $option ) {
+		delete_option( $option );
+	}
+	delete_transient( 'winp_premium_version_incompatible' );
+	delete_metadata( 'user', 0, 'wbcr_inp_current_snippets', '', true );
 }
 
 if ( is_multisite() ) {

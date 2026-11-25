@@ -234,7 +234,8 @@ class WINP_Notices {
 					var nonce = notice.data("nonce");
 					
 					if (noticeId && nonce && typeof ajaxurl !== "undefined") {
-						$(this).prop("disabled", true).text("Dismissing...");
+						var button = $(this);
+						button.prop("disabled", true).text("Dismissing...");
 						
 						$.post(ajaxurl, {
 							action: "winp_dismiss_notice",
@@ -246,7 +247,7 @@ class WINP_Notices {
 							});
 						}).fail(function() {
 							alert("Failed to dismiss notice. Please try again.");
-							$(this).prop("disabled", false).text("Dismiss Notice");
+							button.prop("disabled", false).text("Dismiss Notice");
 						});
 					}
 				});

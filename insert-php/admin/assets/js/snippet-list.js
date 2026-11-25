@@ -2,24 +2,29 @@ jQuery(document).ready(function ($) {
     $("a#winp-snippet-status-switch").on('click', function (e) {
         e.preventDefault();
         var href = $(this);
-        href.addClass('winp-snippet-switch-loader');
+        if (href.hasClass('winp-snippet-switch-loader')) {
+            return;
+        }
+        // Flip right away and roll back if the save fails.
+        href.addClass('winp-snippet-switch-loader').toggleClass('winp-inactive');
         jQuery.post(ajaxurl, {
             action: 'change_snippet_status',
             snippet_id: href.data('snippet-id'),
             _ajax_nonce: winp_ajax.nonce,
         }).done(function (result) {
-            href.removeClass('winp-snippet-switch-loader');
             if (result.error_message) {
+                href.toggleClass('winp-inactive');
                 if (result.alert) {
                     alert(result.error_message);
                 }
                 console.error(result.error_message);
-
-                href.removeClass('winp-snippet-switch-loader');
             } else {
                 console.log(result.message);
-                href.toggleClass('winp-inactive');
             }
+        }).fail(function () {
+            href.toggleClass('winp-inactive');
+        }).always(function () {
+            href.removeClass('winp-snippet-switch-loader');
         });
     });
 
@@ -34,13 +39,16 @@ jQuery(document).ready(function ($) {
             priority: input.val(),
             _ajax_nonce: winp_ajax.nonce,
         }).done(function (result) {
-            //console.log(result);
             if (result.error_message) {
                 console.error(result.error_message);
                 input.val(previous);
             } else {
                 console.log(result.message);
+                e.currentTarget.defaultValue = input.val();
             }
+        }).fail(function () {
+            input.val(previous);
+        }).always(function () {
             input.removeAttr('disabled');
             input.removeClass('winp-loader');
         });

@@ -13,11 +13,21 @@ class WINP_SnippetShortcodeUniversal extends WINP_SnippetShortcode {
 	public $shortcode_name = 'wbcr_snippet';
 
 	/**
+	 * Output buffer levels at the start of the running snippets.
+	 *
+	 * Snippet code can overwrite local variables, so the level is kept here.
+	 *
+	 * @var array<int, int>
+	 */
+	private $buffer_levels = [];
+
+	/**
 	 * Content render
 	 *
-	 * @param array  $attr
-	 * @param string $content
-	 * @param string $tag
+	 * @param array  $attr    Shortcode attributes.
+	 * @param string $content Enclosed shortcode content.
+	 * @param string $tag     Shortcode tag.
+	 * @return mixed Rendered snippet output, if any.
 	 */
 	public function html( $attr, $content, $tag ) {
 		$id = $this->get_snippet_id( $attr, WINP_SNIPPET_TYPE_UNIVERSAL );
@@ -49,7 +59,7 @@ class WINP_SnippetShortcodeUniversal extends WINP_SnippetShortcode {
 		$snippet_scope   = $this->get_snippet_scope( $snippet_meta );
 		$is_condition    = WINP_Plugin::app()->get_execute_object()->checkCondition( $id );
 
-		if ( ! $is_activate || empty( $snippet_content ) || $snippet_scope != 'shortcode' || ! $is_condition || WINP_Helper::is_safe_mode() ) {
+		if ( ! $is_activate || ( empty( $snippet_content ) && '0' !== $snippet_content ) || 'shortcode' != $snippet_scope || ! $is_condition || WINP_Helper::is_safe_mode() ) {
 			return;
 		}
 
@@ -75,9 +85,52 @@ class WINP_SnippetShortcodeUniversal extends WINP_SnippetShortcode {
 			return $preflight_output;
 		}
 
-		eval( WINP_Code_Validator::get_universal_eval_code( $snippet_content ) );
+		$this->buffer_levels[]  = ob_get_level();
+		$this->context_depths[] = WINP_Error_Handler::get_context_depth();
+		ob_start();
 
-		// Clear snippet context after execution.
-		WINP_Error_Handler::clear_current_snippet();
+		WINP_Execute_Snippet::begin_run( $id, $snippet );
+
+		try {
+			eval( WINP_Code_Validator::get_universal_eval_code( $snippet_content ) );
+
+			$buffer_level = $this->get_buffer_level();
+
+			// Preserve output from buffers opened by the snippet itself.
+			while ( ob_get_level() > $buffer_level + 1 ) {
+				ob_end_flush();
+			}
+
+			$snippet_output = ob_get_clean();
+			WINP_Execute_Snippet::end_run( true );
+
+			return false !== $snippet_output ? $snippet_output : '';
+		} catch ( Throwable $exception ) {
+			$buffer_level = $this->get_buffer_level();
+			WINP_Execute_Snippet::end_run( false );
+
+			while ( ob_get_level() > $buffer_level ) {
+				ob_end_clean();
+			}
+
+			return $this->render_runtime_error( $exception );
+		} finally {
+			array_pop( $this->buffer_levels );
+			array_pop( $this->context_depths );
+
+			// Clear snippet context after execution.
+			WINP_Error_Handler::clear_current_snippet();
+		}
+	}
+
+	/**
+	 * Output buffer level the running snippet started at.
+	 *
+	 * @return int
+	 */
+	private function get_buffer_level(): int {
+		$level = end( $this->buffer_levels );
+
+		return false === $level ? ob_get_level() : (int) $level;
 	}
 }

@@ -16,6 +16,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 class WINP_Common_Snippet {
 
 	/**
+	 * Register the cleanup hooks that must run in every context (admin, REST, WP-CLI, cron, front end).
+	 *
+	 * @return void
+	 */
+	public function register_cleanup_hooks() {
+		add_action( 'before_delete_post', [ $this, 'before_delete_post' ] );
+		add_action( 'wp_trash_post', [ $this, 'trash_post' ] );
+	}
+
+	/**
 	 * Register hooks
 	 * 
 	 * @return void
@@ -24,7 +34,6 @@ class WINP_Common_Snippet {
 		add_action( 'current_screen', [ $this, 'current_screen' ] );
 		add_action( 'edit_form_before_permalink', [ $this, 'edit_form_before_permalink' ] );
 		add_action( 'admin_notices', [ $this, 'create_uploads_directory' ] );
-		add_action( 'before_delete_post', [ $this, 'before_delete_post' ] );
 		add_action( 'save_post', [ $this, 'save_post' ] );
 		add_action( 'save_post_' . WINP_SNIPPETS_POST_TYPE, [ $this, 'save_snippet' ], 10, 3 );
 		add_action( 'auto-draft_to_publish', [ $this, 'publish_snippet' ] );
@@ -99,11 +108,7 @@ class WINP_Common_Snippet {
 			return;
 		}
 
-		// Write a blank index.php.
-		if ( ! file_exists( $dir . '/index.php' ) ) {
-			$content = '<?php' . PHP_EOL . '// Silence is golden.';
-			@file_put_contents( $dir . '/index.php', $content );
-		}
+		$this->prepare_upload_dir();
 	}
 
 	/**
@@ -329,7 +334,7 @@ class WINP_Common_Snippet {
 				outline: none;
 			}
 			.winp-snippet-icon {
-				width: 26px;
+				width: 40px;
 				height: 26px;
 				border-radius: 3px;
 				display: flex;
@@ -341,13 +346,13 @@ class WINP_Common_Snippet {
 				flex-shrink: 0;
 				box-shadow: 0 1px 2px rgba(0,0,0,0.1);
 			}
-			.winp-snippet-icon.php { background: linear-gradient(135deg, #8892BF 0%, #7380b0 100%); }
-			.winp-snippet-icon.css { background: linear-gradient(135deg, #4A90E2 0%, #357abd 100%); }
-			.winp-snippet-icon.js { background: linear-gradient(135deg, #F7C948 0%, #e6b938 100%); color: #333; }
-			.winp-snippet-icon.text { background: linear-gradient(135deg, #7E8C8D 0%, #6d7a7b 100%); }
-			.winp-snippet-icon.html { background: linear-gradient(135deg, #E74C3C 0%, #d63c2d 100%); }
-			.winp-snippet-icon.advert { background: linear-gradient(135deg, #27AE60 0%, #229d56 100%); }
-			.winp-snippet-icon.universal { background: linear-gradient(135deg, #9B59B6 0%, #8a4aa5 100%); }
+			.winp-snippet-icon.php { background: #777bb3; }
+			.winp-snippet-icon.css { background: #1572b6; }
+			.winp-snippet-icon.js { background: #f7df1e; color: #655b0e; }
+			.winp-snippet-icon.text { background: #4caf50; }
+			.winp-snippet-icon.html { background: #e44d26; }
+			.winp-snippet-icon.advert { background: #26aa5d; }
+			.winp-snippet-icon.universal { background: #607d8b; }
 			
 			/* Keyboard navigation highlight */
 			.winp-dropdown-item.keyboard-focus {
@@ -633,6 +638,28 @@ class WINP_Common_Snippet {
 	}
 
 	/**
+	 * Deactivate a snippet when it is trashed
+	 *
+	 * @param int $post_id Post ID.
+	 *
+	 * @return void
+	 */
+	public function trash_post( $post_id ) {
+		if ( WINP_SNIPPETS_POST_TYPE === get_post_type( $post_id ) ) {
+			WINP_Helper::updateMetaOption( $post_id, 'snippet_activate', 0 );
+		}
+	}
+
+	/**
+	 * Whether the current blog was changed with switch_to_blog() on multisite
+	 *
+	 * @return bool
+	 */
+	protected function is_blog_switched() {
+		return is_multisite() && ms_is_switched();
+	}
+
+	/**
 	 * Remove the JS/CSS file from the disk when deleting the post
 	 *
 	 * @param int $postid Post ID.
@@ -640,19 +667,18 @@ class WINP_Common_Snippet {
 	 * @return void
 	 */
 	public function before_delete_post( $postid ) {
-		global $post;
-
-		if ( ! is_object( $post ) ) {
+		if ( WINP_SNIPPETS_POST_TYPE !== get_post_type( $postid ) ) {
 			return;
 		}
-		if ( WINP_SNIPPETS_POST_TYPE !== $post->post_type ) {
+		// WINP_UPLOAD_DIR belongs to the blog that was current at load time.
+		if ( $this->is_blog_switched() ) {
 			return;
 		}
 		if ( ! wp_is_writable( WINP_UPLOAD_DIR ) ) {
 			return;
 		}
 
-		$default_filetype = WINP_Helper::get_snippet_type( $post->ID );
+		$default_filetype = WINP_Helper::get_snippet_type( $postid );
 		$filetype         = WINP_Helper::getMetaOption( $postid, 'filetype', $default_filetype );
 
 		if ( ! in_array( $filetype, [ 'css', 'js' ] ) ) {
@@ -691,19 +717,136 @@ class WINP_Common_Snippet {
 			return;
 		}
 
-		$default_filetype = WINP_Helper::get_snippet_type( $post_id );
-		$filetype         = WINP_Helper::getMetaOption( $post_id, 'filetype', $default_filetype );
-
-		if ( ! in_array( $filetype, [ 'css', 'js' ] ) ) {
-			return;
-		}
-
-		$plugin_title = __( 'Woody Code Snippets', 'insert-php' );
-		$before       = $after = '';
-
 		$snippet_linking = WINP_HTTP::post( 'wbcr_inp_snippet_linking' );
 		$linking         = ! empty( $snippet_linking ) ? $snippet_linking : 'external';
-		$content         = get_post( $post_id )->post_content;
+
+		$this->generate_snippet_file( $post_id, $linking );
+	}
+
+	/**
+	 * Build the error returned when the CSS and JS directory cannot be written.
+	 *
+	 * @param string $dir Directory path.
+	 *
+	 * @return WP_Error
+	 */
+	private function upload_dir_error( $dir ) {
+		return new WP_Error(
+			'woody_upload_dir_not_writable',
+			sprintf(
+				/* translators: %s: Directory path */
+				__( 'The %s directory is not writable, so the CSS or JS file cannot be saved.', 'insert-php' ),
+				$dir
+			)
+		);
+	}
+
+	/**
+	 * Create the CSS and JS directory when missing and check that it is writable.
+	 *
+	 * @return true|WP_Error
+	 */
+	public function prepare_upload_dir() {
+		$dir = WINP_UPLOAD_DIR;
+
+		if ( ! file_exists( $dir ) ) {
+			wp_mkdir_p( $dir );
+		}
+
+		if ( ! is_dir( $dir ) || ! wp_is_writable( $dir ) ) {
+			return $this->upload_dir_error( $dir );
+		}
+
+		if ( ! file_exists( $dir . '/index.php' ) ) {
+			$content = '<?php' . PHP_EOL . '// Silence is golden.';
+			@file_put_contents( $dir . '/index.php', $content );
+		}
+
+		return true;
+	}
+
+	/**
+	 * Get the file type and file slug a CSS or JS snippet is served from.
+	 *
+	 * @param int $post_id Post ID.
+	 *
+	 * @return array{filetype: string, slug: string}|null Null when the snippet is not a CSS or JS snippet.
+	 */
+	private function get_snippet_file_target( $post_id ) {
+		$filetype = get_post_meta( $post_id, 'wbcr_inp_filetype', true );
+		if ( empty( $filetype ) ) {
+			$filetype = get_post_meta( $post_id, 'wbcr_inp_snippet_type', true );
+		}
+
+		if ( ! in_array( $filetype, [ 'css', 'js' ], true ) ) {
+			return null;
+		}
+
+		$slug = get_post_meta( $post_id, 'wbcr_inp_css_js_slug', true );
+
+		return [
+			'filetype' => $filetype,
+			'slug'     => $slug ? (string) $slug : (string) $post_id,
+		];
+	}
+
+	/**
+	 * Check that the file of a CSS or JS snippet can be written, before anything is saved.
+	 *
+	 * @param int $post_id Post ID, or 0 for a snippet that does not exist yet.
+	 *
+	 * @return true|WP_Error
+	 */
+	public function check_snippet_file_writable( $post_id = 0 ) {
+		$prepared = $this->prepare_upload_dir();
+
+		if ( is_wp_error( $prepared ) ) {
+			return $prepared;
+		}
+
+		$dir    = WINP_UPLOAD_DIR;
+		$target = (int) $post_id > 0 ? $this->get_snippet_file_target( (int) $post_id ) : null;
+
+		if ( $target ) {
+			$path = $dir . '/' . $target['slug'] . '.' . $target['filetype'];
+
+			if ( file_exists( $path ) && ! wp_is_writable( $path ) ) {
+				return $this->upload_dir_error( $dir );
+			}
+		}
+
+		return true;
+	}
+
+	/**
+	 * Generate the file a CSS or JS snippet is served from.
+	 *
+	 * @param int    $post_id Post ID.
+	 * @param string $linking Either "inline" or "external".
+	 *
+	 * @return true|WP_Error
+	 */
+	public function generate_snippet_file( $post_id, $linking ) {
+		$post_id = (int) $post_id;
+		$linking = 'inline' === $linking ? 'inline' : 'external';
+		$target  = $this->get_snippet_file_target( $post_id );
+		$post    = get_post( $post_id );
+
+		if ( ! $target || ! $post instanceof WP_Post ) {
+			return true;
+		}
+
+		$prepared = $this->prepare_upload_dir();
+
+		if ( is_wp_error( $prepared ) ) {
+			return $prepared;
+		}
+
+		$dir          = WINP_UPLOAD_DIR;
+		$filetype     = $target['filetype'];
+		$content      = $post->post_content;
+		$plugin_title = __( 'Woody Code Snippets', 'insert-php' );
+		$before       = $after = '';
 
 		// Save the Custom Code in a file in `wp-content/uploads/winp-css-js`.
 		if ( 'inline' == $linking ) {
@@ -733,30 +876,28 @@ class WINP_Common_Snippet {
 			WINP_Helper::updateMetaOption( $post_id, 'css_js_version', time() );
 		}
 
-		if ( wp_is_writable( WINP_UPLOAD_DIR ) ) {
-			$file_content = $before . $content . $after;
+		$file_content = $before . $content . $after;
+		$file_slug    = $target['slug'];
 
-			// save the file as the Permalink slug.
-			$slug = WINP_Helper::getMetaOption( $post_id, 'css_js_slug' );
-			if ( $slug ) {
-				$file_name = $slug . '.' . $filetype;
-				$file_slug = $slug;
-			} else {
-				$file_name = $post_id . '.' . $filetype;
-				$file_slug = $post_id;
-			}
+		$file     = $dir . '/' . $file_slug . '.' . $filetype;
+		$tmp_file = $file . '.' . wp_generate_password( 12, false ) . '.tmp';
 
-			// Delete old file.
-			$old_slug = WINP_Helper::getMetaOption( $post_id, 'css_js_exist_slug' );
-			if ( $old_slug ) {
-				@unlink( WINP_UPLOAD_DIR . '/' . $old_slug . '.' . $filetype );
-			}
-
-			// Save exist file slug.
-			WINP_Helper::updateMetaOption( $post_id, 'css_js_exist_slug', $file_slug );
-
-			@file_put_contents( WINP_UPLOAD_DIR . '/' . $file_name, $file_content );
+		if (
+			strlen( $file_content ) !== @file_put_contents( $tmp_file, $file_content )
+			|| ! @rename( $tmp_file, $file )
+		) {
+			@unlink( $tmp_file );
+			return $this->upload_dir_error( $dir );
 		}
+
+		$old_slug = get_post_meta( $post_id, 'wbcr_inp_css_js_exist_slug', true );
+		if ( $old_slug && (string) $old_slug !== $file_slug ) {
+			@unlink( $dir . '/' . $old_slug . '.' . $filetype );
+		}
+
+		WINP_Helper::updateMetaOption( $post_id, 'css_js_exist_slug', $file_slug );
+
+		return true;
 	}
 
 	/**

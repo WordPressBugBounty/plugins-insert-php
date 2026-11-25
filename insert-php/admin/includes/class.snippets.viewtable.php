@@ -191,10 +191,7 @@ class WINP_SnippetsViewTable {
 		$is_shortcode = ( strpos( $value, '[' ) === 0 && strrpos( $value, ']' ) === strlen( $value ) - 1 );
 
 		if ( $is_shortcode ) {
-			echo "<div style='position: relative; display: inline-flex; align-items: center; width: 100%;'>";
-			echo "<span class='dashicons dashicons-clipboard' style='position: absolute; left: 8px; pointer-events: none; color: #2271b1;'></span>";
-			echo "<input type='text' name='wbcr_inp_shortcode_input' class='wbcr_inp_shortcode_input' value='" . esc_attr( $value ) . "' readonly='readonly' style='cursor: pointer; padding-left: 35px; width: 100%;'>";
-			echo '</div>';
+			WINP_Helper::render_shortcode_copy_field( $value );
 		} else {
 			echo esc_html( $value );
 		}

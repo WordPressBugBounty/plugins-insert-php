@@ -283,32 +283,72 @@ class WINP_Helper {
 	 * Checks if the current request is a WP REST API request.
 	 *
 	 * Case #1: After WP_REST_Request initialisation
-	 * Case #2: Support "plain" permalink settings
-	 * Case #3: URL Path begins with wp-json/ (your REST prefix)
-	 *          Also supports WP installations in subfolders
+	 * Case #2: Support "plain" permalink settings (rest_route in the query string or the POST body)
+	 * Case #3: URL Path begins with wp-json/ (your REST prefix), under the home or site URL,
+	 *          optionally after index.php/ and with repeated slashes collapsed
 	 *
 	 * @author matzeeable https://wordpress.stackexchange.com/questions/221202/does-something-like-is-rest-exist
 	 * @since  2.1.0
 	 * @return boolean
 	 */
 	public static function doing_rest_api() {
-		$prefix     = rest_get_url_prefix();
-		$rest_route = WINP_HTTP::get( 'rest_route', null );
+		$prefix = rest_get_url_prefix();
 		if ( ( defined( 'REST_REQUEST' ) && REST_REQUEST ) // (#1)
-			|| ( is_string( $rest_route ) // (#2)
-				&& strpos( trim( $rest_route, '\\/' ), $prefix, 0 ) === 0 ) ) {
+			|| self::is_rest_route_value( WINP_HTTP::post( 'rest_route', null ) ) // (#2)
+			|| self::is_rest_route_value( WINP_HTTP::get( 'rest_route', null ) ) ) {
 			return true;
 		}
 
 		// (#3)
-		$rest_url    = wp_parse_url( site_url( $prefix ) );
-		$current_url = wp_parse_url( esc_url( add_query_arg( [] ) ) );
+		// A leading "//" would be parsed as a host, so collapse it before parsing.
+		$current_url = wp_parse_url( preg_replace( '#^/{2,}#', '/', esc_url( add_query_arg( [] ) ) ) ?? '' );
 
-		if ( empty( $rest_url['path'] ) || empty( $current_url['path'] ) ) {
+		if ( empty( $current_url['path'] ) ) {
 			return false;
 		}
 
-		return strpos( $current_url['path'], $rest_url['path'], 0 ) === 0;
+		$path = preg_replace( '#/{2,}#', '/', $current_url['path'] ) ?? '';
+
+		foreach ( self::get_rest_base_paths( $prefix ) as $base_path ) {
+			if ( 0 === strpos( $path, $base_path ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+
+	/**
+	 * Checks if a rest_route request value is a route.
+	 *
+	 * @param mixed $value Value of the rest_route parameter.
+	 * @return bool
+	 */
+	private static function is_rest_route_value( $value ) {
+		return is_string( $value ) && 0 === strpos( $value, '/' );
+	}
+
+	/**
+	 * Gets the URL paths a REST request can start with.
+	 *
+	 * Core builds REST URLs from the home URL, adding the index file for PATHINFO permalinks.
+	 * The site URL is kept for installs that relied on it.
+	 *
+	 * @param string $prefix REST URL prefix.
+	 * @return string[] Non-empty paths.
+	 */
+	private static function get_rest_base_paths( $prefix ) {
+		global $wp_rewrite;
+
+		$index = ( $wp_rewrite instanceof WP_Rewrite && ! empty( $wp_rewrite->index ) ) ? $wp_rewrite->index : 'index.php';
+
+		$paths = [
+			wp_parse_url( home_url( $prefix ), PHP_URL_PATH ),
+			wp_parse_url( home_url( $index . '/' . $prefix ), PHP_URL_PATH ),
+			wp_parse_url( site_url( $prefix ), PHP_URL_PATH ),
+		];
+
+		return array_filter( array_unique( $paths ) );
 	}
 
 	/**
@@ -348,7 +388,7 @@ class WINP_Helper {
 	 * @since  2.2.1
 	 */
 	public static function get_snippet_code( $post ) {
-		if ( empty( $post->post_content ) ) {
+		if ( '' === (string) $post->post_content ) {
 			return self::getMetaOption( $post->ID, 'snippet_code' );
 		}
 
@@ -391,6 +431,8 @@ class WINP_Helper {
 	 */
 	public static function updateMetaOption( $post_id, $option_name, $option_value ) {
 		$post_id = (int) $post_id;
+
+		unset( self::$meta_options[ $post_id ] );
 
 		return update_post_meta( $post_id, 'wbcr_inp_' . $option_name, $option_value );
 	}
@@ -792,6 +834,20 @@ SCRIPT;
 		$snippet_type = ( $snippet_type == WINP_SNIPPET_TYPE_UNIVERSAL ? '' : $snippet_type . '_' );
 
 		return esc_html( apply_filters( 'wbcr/inp/viewtable/where_use', '[wbcr_' . $snippet_type . 'snippet id="' . $post->ID . '"]', $post->ID ) );
+	}
+
+	/**
+	 * Read-only shortcode field with a copy icon. Clicking it copies the value (see snippet-list.js / scripts.js).
+	 *
+	 * @param string $shortcode Shortcode text.
+	 *
+	 * @return void
+	 */
+	public static function render_shortcode_copy_field( $shortcode ) {
+		echo '<div class="winp-shortcode-copy">';
+		echo '<input type="text" name="wbcr_inp_shortcode_input" class="wbcr_inp_shortcode_input" value="' . esc_attr( $shortcode ) . '" readonly="readonly" title="' . esc_attr__( 'Click to copy', 'insert-php' ) . '" aria-label="' . esc_attr__( 'Shortcode, click to copy', 'insert-php' ) . '">';
+		echo '<svg class="winp-shortcode-copy__icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path fill-rule="evenodd" clip-rule="evenodd" d="M5 4.5h11a.5.5 0 0 1 .5.5v11a.5.5 0 0 1-.5.5H5a.5.5 0 0 1-.5-.5V5a.5.5 0 0 1 .5-.5ZM3 5a2 2 0 0 1 2-2h11a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5Zm17 3v10.75c0 .69-.56 1.25-1.25 1.25H6v1.5h12.75a2.75 2.75 0 0 0 2.75-2.75V8H20Z"/></svg>';
+		echo '</div>';
 	}
 
 	/**

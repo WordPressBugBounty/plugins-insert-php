@@ -218,7 +218,7 @@ class WINP_Snippet_Library_Table extends WP_List_Table {
 		$columns['title'] = __( 'Title', 'insert-php' );
 
 		if ( ! $this->modal && $this->common ) {
-			$columns['preview'] = __( 'Preview', 'insert-php' );
+			$columns['preview'] = __( 'Tutorial', 'insert-php' );
 		}
 
 		$columns['desc']     = __( 'Description', 'insert-php' );
@@ -361,13 +361,23 @@ class WINP_Snippet_Library_Table extends WP_List_Table {
 				];
 
 				if ( $this->common ) {
-					$_data['preview'] = '';
+					$_data['preview'] = '<span aria-hidden="true">&mdash;</span><span class="screen-reader-text">' . esc_html__( 'No tutorial video', 'insert-php' ) . '</span>';
 				}
 
 				$video_id = $this->get_video_id( $snippet->video_link );
 
 				if ( $video_id ) {
-					$_data['preview'] = '<a class="thickbox" href="https://www.youtube.com/embed/' . esc_attr( $video_id ) . '?autoplay=1&rel=0&TB_iframe=true"><img src="' . WINP_PLUGIN_URL . '/admin/assets/img/video.png" class="winp-library-image-preview" data-videoid="' . esc_attr( $video_id ) . '" alt="' . __( 'Watch Tutorial Video', 'insert-php' ) . '"></a>';
+					// No title or name attribute: Thickbox reads them as the caption and injects it as HTML.
+					// Thickbox strips everything from "TB_" onwards before loading the iframe, so width/height stay out of the embed URL.
+					$video_url = 'https://www.youtube-nocookie.com/embed/' . rawurlencode( (string) $video_id ) . '?autoplay=1&rel=0&TB_iframe=true&width=854&height=480';
+
+					$_data['preview'] = sprintf(
+						'<a class="button button-small thickbox winp-library-video-button" href="%1$s" aria-label="%2$s"><span class="dashicons dashicons-controls-play" aria-hidden="true"></span>%3$s</a>',
+						esc_url( $video_url ),
+						/* translators: %s: snippet title. */
+						esc_attr( sprintf( __( 'Watch the tutorial for %s', 'insert-php' ), $snippet->title ) ),
+						esc_html__( 'Watch', 'insert-php' )
+					);
 				}
 
 				$data[] = $_data;

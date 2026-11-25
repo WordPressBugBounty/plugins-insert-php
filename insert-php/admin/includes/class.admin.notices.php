@@ -43,8 +43,11 @@ class WINP_Admin_Notices {
 			$dismissed_notices = [];
 		}
 
+		$current         = WINP_Execute_Snippet::drop_outdated_pending_notices( $pending_notices );
+		$updated         = count( $current ) < count( $pending_notices );
+		$pending_notices = $current;
+
 		// Register each pending notice that hasn't been dismissed.
-		$updated = false;
 		foreach ( $pending_notices as $notice_id => $notice_data ) {
 			// Check if this notice was dismissed (full ID with prefix).
 			$full_notice_id = 'winp_notice_' . $notice_id;

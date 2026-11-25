@@ -37,6 +37,13 @@ class WINP_SnippetShortcode {
 	public $assets_in_header = true;
 
 	/**
+	 * Error handler context depths of the running snippets; snippet code can overwrite locals.
+	 *
+	 * @var array<int, int>
+	 */
+	protected $context_depths = [];
+
+	/**
 	 * Constructor
 	 *
 	 * @param WINP_Plugin $plugin Plugin instance.
@@ -251,6 +258,35 @@ class WINP_SnippetShortcode {
 		WINP_Error_Handler::clear_current_snippet();
 
 		return $error_output;
+	}
+
+	/**
+	 * Record a shortcode's runtime error on the snippet that owns it and return the output.
+	 *
+	 * @param Throwable $exception Runtime error.
+	 *
+	 * @return string
+	 */
+	protected function render_runtime_error( Throwable $exception ): string {
+		$owner = WINP_Execute_Snippet::get_thrown_owner( $exception );
+		$depth = end( $this->context_depths );
+
+		if ( false !== $depth ) {
+			WINP_Error_Handler::restore_context_depth( (int) $depth );
+		}
+
+		if ( 0 === $owner ) {
+			return WINP_Error_Handler::handle_exception( $exception );
+		}
+
+		$post = get_post( $owner );
+		WINP_Error_Handler::set_current_snippet( $owner, $post instanceof WP_Post ? $post->post_title : '' );
+
+		try {
+			return WINP_Error_Handler::handle_exception( $exception );
+		} finally {
+			WINP_Error_Handler::clear_current_snippet();
+		}
 	}
 
 	/**

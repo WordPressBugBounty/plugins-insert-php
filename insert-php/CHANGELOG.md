@@ -1,3 +1,32 @@
+####   Version 2.8.0 (2026-11-25)
+
+- Added AI abilities to trash and restore snippets, restore revisions, read the available locations and condition options, and read the last error of a snippet.
+- Added support for CSS and JS snippets in the AI ability that creates and updates snippets.
+- Added structured display conditions, tags, priority and list filters to the AI abilities.
+- Added a Status switch to the Publish box of the snippet editor.
+- Fixed a deactivated snippet being activated again on every Update when Auto-activate New Snippets is on.
+- Fixed generated CSS/JS files and cached data not being cleaned up when a snippet is trashed or deleted outside the admin screens.
+- Added the list of countries to the condition options that the AI abilities read (needs the premium plugin).
+- Fixed the generated CSS/JS folder, three notice options and the Snippets Library cache being left behind after a complete uninstall.
+- Fixed a Registration Date condition with Between and absolute dates not using the selected dates.
+- Fixed an error in a universal shortcode snippet breaking the whole page.
+- Fixed fatal errors being recorded for the wrong snippet, or not at all, when a snippet runs inside another one or as a shortcode.
+- Fixed a snippet whose code is exactly 0 being treated as empty.
+- Fixed a blank conditions value removing the display conditions of a snippet through the AI abilities.
+- Fixed status switches, the priority field and Snippets Library buttons getting stuck after a failed request.
+- Fixed settings switches such as Delete All Data on Uninstall showing as on while the option was off on a new install.
+- Fixed the AI abilities that create, trash and restore snippets failing on sites with plain permalinks or index.php in their REST URLs.
+- Improved the layout of the display conditions, the Snippets Library, the snippet type badges, the settings page and the Woody block.
+- Fixed the Viewing depth condition never matching with the Between operator.
+- Fixed Black Friday warning when default promotion data was missing.
+- Fixed a request from a logged-out visitor being able to stop a snippet from running for that request.
+- Fixed the Watch button of the Snippets Library showing a tutorial title as HTML.
+- Limited the notices, emails and stored records that a repeating snippet error can create, and removed error notices once the snippet code changes.
+- Limited the labels that the AI abilities return to short plain text.
+- Fixed the AI abilities dropping backslashes from descriptions and tags, and saving number conditions that never matched.
+- Changed the AI ability that saves snippets to refuse more than one condition group, because only the last group was applied.
+- Updated dependencies
+
 #####   Version 2.7.12 (2026-11-13)
 
 - Enhanced security

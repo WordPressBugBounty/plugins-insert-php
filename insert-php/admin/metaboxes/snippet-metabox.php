@@ -83,6 +83,32 @@ class WINP_Snippet_MetaBox {
 
 		add_action( 'save_post', [ $this, 'on_saving_snippet' ], 11 );
 		add_action( 'save_post', [ $this, 'after_saving_snippet' ], 15 );
+
+		add_filter( 'wp_refresh_nonces', [ $this, 'refresh_status_nonce' ], 11, 2 );
+	}
+
+	/**
+	 * Add the status switch nonce to the heartbeat nonce refresh of the post editor.
+	 *
+	 * @param array<string, mixed> $response The heartbeat response.
+	 * @param array<string, mixed> $data     The heartbeat data sent.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function refresh_status_nonce( $response, $data ) {
+		if ( ! isset( $response['wp-refresh-post-nonces']['replace'] ) || ! is_array( $response['wp-refresh-post-nonces']['replace'] ) ) {
+			return $response;
+		}
+
+		$post_id = isset( $data['wp-refresh-post-nonces']['post_id'] ) ? absint( $data['wp-refresh-post-nonces']['post_id'] ) : 0;
+
+		if ( ! $post_id || WINP_SNIPPETS_POST_TYPE !== get_post_type( $post_id ) ) {
+			return $response;
+		}
+
+		$response['wp-refresh-post-nonces']['replace']['winp_snippet_status_nonce'] = wp_create_nonce( 'winp_snippet_status_' . $post_id );
+
+		return $response;
 	}
 
 	/**
@@ -767,6 +793,8 @@ class WINP_Snippet_MetaBox {
 			return;
 		}
 
+		$this->render_activate_toggle( $post );
+
 		$snippet_scope = WINP_Helper::getMetaOption( $post->ID, 'snippet_scope' );
 		$value         = '';
 		$shortcode     = '';
@@ -777,13 +805,35 @@ class WINP_Snippet_MetaBox {
 			$value     = WINP_Helper::get_where_use_text( $post );
 			$shortcode = WINP_Helper::get_shortcode_text( $post );
 		}
-		echo "<div class='wbcr_inp_shortcode_input_container'><label for='wbcr_inp_shortcode_input'>" . esc_html__( 'Shortcode:', 'insert-php' ) . '</label>';
-		echo "<div style='position: relative; display: inline-flex; align-items: center; width: 100%;'>";
-		echo "<span class='dashicons dashicons-clipboard' style='position: absolute; top:10px; left: 8px; pointer-events: none; color: #2271b1;'></span>";
-		echo "<input type='text' name='wbcr_inp_shortcode_input' class='wbcr_inp_shortcode_input' value='" . esc_attr( $shortcode ) . "' readonly='readonly' style='cursor: pointer; padding-left: 35px; width: 100%;'>";
-		echo '</div></div>';
-		echo "<div class='wbcr_inp_whereuse_input_container'><label for='wbcr_inp_whereuse_input'>" . esc_html__( 'Location:', 'insert-php' ) . '</label>';
-		echo "<input type='text' name='wbcr_inp_whereuse_input' class='wbcr_inp_whereuse_input' value='" . esc_attr( $value ) . "' readonly='readonly'>";
+		// The base-options metabox shows/hides these rows by their wbcr_inp_* class when the scope changes.
+		echo '<div class="misc-pub-section winp-pub-section winp-pub-shortcode wbcr_inp_shortcode_input_container">' . esc_html__( 'Shortcode:', 'insert-php' );
+		WINP_Helper::render_shortcode_copy_field( $shortcode );
+		echo '</div>';
+		echo '<div class="misc-pub-section winp-pub-section winp-pub-location wbcr_inp_whereuse_input_container">' . esc_html__( 'Location:', 'insert-php' ) . ' <strong>' . esc_html( '' !== $value ? $value : '—' ) . '</strong></div>';
+	}
+
+	/**
+	 * Active/inactive switch in the publish box, saved together with the snippet.
+	 *
+	 * @param WP_Post $post Current post object.
+	 *
+	 * @return void
+	 */
+	private function render_activate_toggle( $post ) {
+		$is_active = 'auto-draft' === $post->post_status
+			? (bool) get_option( 'wbcr_inp_activate_by_default', true )
+			: (bool) WINP_Helper::getMetaOption( $post->ID, 'snippet_activate', false );
+
+		echo '<div class="misc-pub-section winp-pub-section winp-snippet-status">';
+		echo '<span class="winp-snippet-status__label">' . esc_html__( 'Status:', 'insert-php' ) . '</span>';
+		wp_nonce_field( 'winp_snippet_status_' . $post->ID, 'winp_snippet_status_nonce' );
+		echo '<label class="winp-snippet-status__switch">';
+		echo '<input type="hidden" name="wbcr_inp_snippet_activate_toggle" value="0">';
+		echo '<input type="checkbox" name="wbcr_inp_snippet_activate_toggle" value="1" ' . checked( $is_active, true, false ) . '>';
+		echo '<span class="winp-snippet-status__track" aria-hidden="true"></span>';
+		echo '<span class="winp-snippet-status__on">' . esc_html__( 'Active', 'insert-php' ) . '</span>';
+		echo '<span class="winp-snippet-status__off">' . esc_html__( 'Inactive', 'insert-php' ) . '</span>';
+		echo '</label>';
 		echo '</div>';
 	}
 
@@ -793,169 +843,7 @@ class WINP_Snippet_MetaBox {
 	 * @return array<array<string, mixed>> Grouped filter parameters
 	 */
 	private function get_grouped_filter_params() {
-		$grouped_filter_params = [
-			[
-				'id'    => 'user',
-				'title' => __( 'User', 'insert-php' ),
-				'items' => [
-					[
-						'id'          => 'user-role',
-						'title'       => __( 'Role', 'insert-php' ),
-						'type'        => 'select',
-						'values'      => [
-							'type'   => 'ajax',
-							'action' => 'wbcr_inp_ajax_get_user_roles',
-						],
-						'description' => __( 'A role of the user who views your website. The role "guest" is applied to unregistered users.', 'insert-php' ),
-					],
-					[
-						'id'          => 'user-registered',
-						'title'       => __( 'Registration Date', 'insert-php' ),
-						'type'        => 'date',
-						'description' => __( 'The date when the user who views your website was registered. For unregistered users this date always equals to 1 Jan 1970.', 'insert-php' ),
-					],
-					[
-						'id'          => 'user-cookie-name',
-						'title'       => __( 'Cookie Name', 'insert-php' ),
-						'type'        => 'text',
-						'onlyEquals'  => true,
-						'description' => __( 'Determines whether the user\'s browser has a cookie with a given name.', 'insert-php' ),
-					],
-				],
-			],
-			[
-				'id'    => 'location',
-				'title' => __( 'Location', 'insert-php' ),
-				'items' => [
-					[
-						'id'          => 'location-page',
-						'title'       => __( 'Page URL', 'insert-php' ),
-						'type'        => 'text',
-						'description' => __( 'The URL of the current page where a user who views your website is located.', 'insert-php' ),
-					],
-					[
-						'id'          => 'location-referrer',
-						'title'       => __( 'Current Referrer', 'insert-php' ),
-						'type'        => 'text',
-						'description' => __( 'A referrer URL that brought the user to the current page.', 'insert-php' ),
-					],
-					[
-						'id'          => 'location-post-type',
-						'title'       => __( 'Post type', 'insert-php' ),
-						'type'        => 'select',
-						'values'      => [
-							'type'   => 'ajax',
-							'action' => 'wbcr_inp_ajax_get_post_types',
-						],
-						'description' => __( 'A post type of the current page.', 'insert-php' ),
-					],
-					[
-						'id'          => 'location-taxonomy',
-						'title'       => __( 'Category/Tag Archive Page', 'insert-php' ),
-						'type'        => 'select',
-						'values'      => [
-							'type'   => 'ajax',
-							'action' => 'wbcr_inp_ajax_get_taxonomies',
-						],
-						'description' => __( 'A taxonomy archive page.', 'insert-php' ),
-					],
-					[
-						'id'          => 'page-taxonomy',
-						'title'       => __( 'Categories or Tags assigned to this page', 'insert-php' ),
-						'type'        => 'select',
-						'values'      => [
-							'type'   => 'ajax',
-							'action' => 'wbcr_inp_ajax_get_taxonomies',
-						],
-						'description' => __( 'A taxonomy of the current page.', 'insert-php' ),
-					],
-					[
-						'id'          => 'location-some-page',
-						'title'       => __( 'Page', 'insert-php' ),
-						'type'        => 'select',
-						'values'      => [
-							'type'   => 'ajax',
-							'action' => 'wbcr_inp_ajax_get_page_list',
-						],
-						'description' => __( 'Select from a list of specific pages.', 'insert-php' ),
-					],
-				],
-			],
-			[
-				'id'    => 'technology',
-				'title' => __( 'Technology', 'insert-php' ) . ' (PRO)',
-				'items' => [
-					[
-						'id'          => 'technology-addblocker',
-						'title'       => __( 'Addblocker', 'insert-php' ),
-						'type'        => 'disabled',
-						'description' => __( 'Determines whether the user uses an ad blocker on the website.', 'insert-php' ),
-					],
-					[
-						'id'          => 'technology-browser',
-						'title'       => __( 'Browser', 'insert-php' ),
-						'type'        => 'disabled',
-						'description' => __( 'Determines whether the user uses the selected browser.', 'insert-php' ),
-					],
-					[
-						'id'          => 'technology-use-cookie',
-						'title'       => __( 'Use cookie', 'insert-php' ),
-						'type'        => 'disabled',
-						'description' => __( 'Determines whether the user uses cookies on the website.', 'insert-php' ),
-					],
-					[
-						'id'          => 'technology-use-javascript',
-						'title'       => __( 'Use JavaScript', 'insert-php' ),
-						'type'        => 'disabled',
-						'description' => __( 'Determines whether the user uses JavaScript on the website.', 'insert-php' ),
-					],
-					[
-						'id'          => 'technology-operating-system',
-						'title'       => __( 'Operating system', 'insert-php' ),
-						'type'        => 'disabled',
-						'description' => __( 'Determines whether the user uses the selected OS.', 'insert-php' ),
-					],
-					[
-						'id'          => 'technology-device-type',
-						'title'       => __( 'Device type', 'insert-php' ),
-						'type'        => 'disabled',
-						'description' => __( 'Determines whether the user uses the selected device type.', 'insert-php' ),
-					],
-				],
-			],
-			[
-				'id'    => 'auditory',
-				'title' => __( 'Auditory', 'insert-php' ) . ' (PRO)',
-				'items' => [
-					[
-						'id'          => 'auditory-country',
-						'title'       => __( 'User country', 'insert-php' ),
-						'type'        => 'disabled',
-						'description' => __( 'Geolocation', 'insert-php' ),
-					],
-					[
-						'id'          => 'auditory-viewing',
-						'title'       => __( 'Viewing depth', 'insert-php' ),
-						'type'        => 'disabled',
-						'description' => __( 'Pages viewed in current session', 'insert-php' ),
-					],
-					[
-						'id'          => 'auditory-attendance',
-						'title'       => __( 'By Date', 'insert-php' ),
-						'type'        => 'disabled',
-						'description' => __( 'Time period when the user visited', 'insert-php' ),
-					],
-					[
-						'id'          => 'auditory-visits',
-						'title'       => __( 'Total number of visits', 'insert-php' ),
-						'type'        => 'disabled',
-						'description' => __( 'Total visits by this user', 'insert-php' ),
-					],
-				],
-			],
-		];
-
-		return apply_filters( 'wbcr/inp/visibility/filter_params', $grouped_filter_params );
+		return WINP_Condition_Options::get_grouped_params();
 	}
 
 	/**
@@ -1179,10 +1067,22 @@ class WINP_Snippet_MetaBox {
 			return;
 		}
 
-		$is_default_activate = get_option( 'wbcr_inp_activate_by_default', true );
-		$snippet_scope       = WINP_HTTP::post( 'wbcr_inp_snippet_scope', null, true );
-		$snippet_type        = WINP_Helper::get_snippet_type( $post_id );
-		$post_content        = get_post_field( 'post_content', $post_id );
+		// A verified Publish box switch wins. Other saves keep an existing snippet's status; new snippets use the default.
+		$status_nonce    = WINP_HTTP::post( 'winp_snippet_status_nonce', '', true );
+		$has_switch      = is_string( $status_nonce ) && '' !== $status_nonce && wp_verify_nonce( $status_nonce, 'winp_snippet_status_' . $post_id );
+		$posted_activate = $has_switch ? WINP_HTTP::post( 'wbcr_inp_snippet_activate_toggle', null, true ) : null;
+
+		if ( null !== $posted_activate ) {
+			$should_activate = '1' === (string) $posted_activate;
+		} elseif ( metadata_exists( 'post', $post_id, 'wbcr_inp_snippet_activate' ) ) {
+			$should_activate = (bool) get_post_meta( $post_id, 'wbcr_inp_snippet_activate', true );
+		} else {
+			$should_activate = (bool) get_option( 'wbcr_inp_activate_by_default', true );
+		}
+
+		$snippet_scope = WINP_HTTP::post( 'wbcr_inp_snippet_scope', null, true );
+		$snippet_type  = WINP_Helper::get_snippet_type( $post_id );
+		$post_content  = get_post_field( 'post_content', $post_id );
 
 		if ( WINP_SNIPPET_TYPE_TEXT !== $snippet_type && WINP_SNIPPET_TYPE_AD !== $snippet_type ) {
 			$snippet_content = ! empty( $post_content ) ? WINP_Plugin::app()->get_execute_object()->prepareCode( $post_content, $post_id ) : '';
@@ -1203,8 +1103,7 @@ class WINP_Snippet_MetaBox {
 		}
 
 		if ( $validate ) {
-			// Activate snippet if default activation is enabled and user has permission.
-			if ( $is_default_activate && WINP_Plugin::app()->current_user_car() ) {
+			if ( $should_activate && WINP_Plugin::app()->current_user_car() ) {
 				WINP_Helper::updateMetaOption( $post_id, 'snippet_activate', true );
 			}
 		} else {

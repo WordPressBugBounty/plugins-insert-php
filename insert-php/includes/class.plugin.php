@@ -46,6 +46,7 @@ if ( ! class_exists( 'WINP_Plugin' ) ) {
 			require_once WINP_PLUGIN_DIR . '/includes/class.rest.php';
 			new WINP_Rest();
 
+			require_once WINP_PLUGIN_DIR . '/includes/class.condition-options.php';
 			require_once WINP_PLUGIN_DIR . '/includes/class.abilities.php';
 			new WINP_Abilities();
 
@@ -263,6 +264,7 @@ if ( ! class_exists( 'WINP_Plugin' ) ) {
 
 			$this->get_execute_object()->register_hooks();
 			$this->register_shortcodes();
+			$this->get_common_object()->register_cleanup_hooks();
 		}
 
 		/**
@@ -373,6 +375,11 @@ if ( ! class_exists( 'WINP_Plugin' ) ) {
 		 * @return array<string, mixed> The configurations.
 		 */
 		public function add_black_friday_data( $configs ) {
+			// An earlier filter may drop the 'default' entry entirely; reading it then warned.
+			if ( ! isset( $configs['default'] ) ) {
+				return $configs;
+			}
+
 			$config = $configs['default'];
 
 			$message   = __( 'Conditional logic, revision history, import/export. Manage your custom code properly. Exclusively for existing Woody users.', 'insert-php' );

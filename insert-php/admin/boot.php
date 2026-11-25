@@ -110,22 +110,6 @@ add_action(
 );
 
 /**
- * Deactivate snippet on trashed
- *
- * @param $post_id
- *
- * @since 2.0.6
- */
-function wbcr_inp_trash_post( $post_id ) {
-	$post_type = get_post_type( $post_id );
-	if ( $post_type == WINP_SNIPPETS_POST_TYPE ) {
-		WINP_Helper::updateMetaOption( $post_id, 'snippet_activate', 0 );
-	}
-}
-
-add_action( 'wp_trash_post', 'wbcr_inp_trash_post' );
-
-/**
  * Removes the default 'new item' from the admin menu to add own page 'new item' later.
  *
  * @param $menu

@@ -49,7 +49,7 @@ class WINP_SnippetShortcodeHtml extends WINP_SnippetShortcode {
 		$snippet_scope   = $this->get_snippet_scope( $snippet_meta );
 		$is_condition    = WINP_Plugin::app()->get_execute_object()->checkCondition( $id );
 
-		if ( ! $is_activate || empty( $snippet_content ) || $snippet_scope != 'shortcode' || ! $is_condition ) {
+		if ( ! $is_activate || ( empty( $snippet_content ) && '0' !== $snippet_content ) || 'shortcode' != $snippet_scope || ! $is_condition ) {
 			return;
 		}
 

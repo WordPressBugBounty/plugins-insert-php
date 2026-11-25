@@ -78,7 +78,31 @@ class WINP_Error_Handler {
 	}
 
 	/**
-	 * Handle a catchable error raised while rendering a PHP shortcode.
+	 * Number of saved outer snippet contexts.
+	 *
+	 * @return int
+	 */
+	public static function get_context_depth(): int {
+		return count( self::$snippet_stack );
+	}
+
+	/**
+	 * Drop contexts that nested snippets left open, back to a depth from get_context_depth().
+	 *
+	 * @param int $depth Depth to restore.
+	 *
+	 * @return void
+	 */
+	public static function restore_context_depth( int $depth ): void {
+		$extra = count( self::$snippet_stack ) - $depth;
+
+		for ( $i = 0; $i < $extra; $i++ ) {
+			self::clear_current_snippet();
+		}
+	}
+
+	/**
+	 * Handle a catchable error raised while rendering a PHP or universal shortcode.
 	 *
 	 * @param Throwable $exception Runtime error raised by evaluated snippet code.
 	 * @return string Error details for administrators, or an empty string.
@@ -88,20 +112,24 @@ class WINP_Error_Handler {
 			return '';
 		}
 
+		$context = self::$current_snippet;
+
 		/**
-		 * Fires when PHP shortcode execution raises a catchable error.
+		 * Fires when PHP or universal shortcode execution raises a catchable error.
 		 *
 		 * @param Throwable            $exception Runtime error raised by the snippet.
 		 * @param array<string, mixed> $context   Current snippet context.
 		 */
-		do_action( 'wbcr_inp_php_shortcode_error', $exception, self::$current_snippet );
+		do_action( 'wbcr_inp_php_shortcode_error', $exception, $context );
+
+		WINP_Plugin::app()->get_execute_object()->record_snippet_error( (int) $context['id'], $exception->getMessage(), $exception->getLine() );
 
 		if ( ! current_user_can( 'manage_options' ) ) {
 			return '';
 		}
 
 		$display = self::build_error_display(
-			self::$current_snippet['title'],
+			$context['title'],
 			self::strip_stack_trace( $exception->getMessage() ),
 			$exception->getLine()
 		);

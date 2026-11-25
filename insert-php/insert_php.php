@@ -4,7 +4,7 @@
  * Plugin URI: https://woodysnippet.com/
  * Description: Executes PHP code, uses conditional logic to insert ads, text, media content and external service's code. Ensures no content duplication.
  * Author: Themeisle
- * Version: 2.7.12
+ * Version: 2.8.0
  * WordPress Available:  yes
  * Requires License:    no
  * Requires PHP: 7.4
@@ -42,7 +42,7 @@ $wbcr_inp_safe_mode = false;
 // Set the constant that the plugin is activated.
 define( 'WINP_PLUGIN_ACTIVE', true );
 
-define( 'WINP_PLUGIN_VERSION', '2.7.12' );
+define( 'WINP_PLUGIN_VERSION', '2.8.0' );
 
 // Root directory of the plugin.
 define( 'WINP_PLUGIN_DIR', __DIR__ );
@@ -256,8 +256,7 @@ function winp_sdk_about_page() {
 /**
  * AI Connect metadata.
  *
- * Only the read abilities are listed: the abilities that save or activate
- * snippets run code, so the site owner switches those on deliberately.
+ * The read abilities are listed. The abilities that save, activate, trash or restore snippets stay off until the site owner switches them on, so the write prompts need them enabled.
  *
  * @return array<string, mixed>
  */
@@ -267,14 +266,39 @@ function winp_sdk_ai_connect() {
 		'notice_cases'   => [
 			__( 'find where a script is inserted', 'insert-php' ),
 			__( 'review the code of a snippet', 'insert-php' ),
-			__( 'audit your active snippets', 'insert-php' ),
+			__( 'find out why a snippet stopped working', 'insert-php' ),
 		],
 		'prompts'        => [
 			__( 'Find which Woody Code Snippets load gtag and where they are inserted.', 'insert-php' ),
 			__( 'Show me the code of my header scripts snippet and explain what it does.', 'insert-php' ),
 			__( 'Which of my snippets run PHP on every page?', 'insert-php' ),
+			__( 'Which of my Woody snippets hit an error recently, and what was it?', 'insert-php' ),
+			__( 'Add a CSS snippet that hides the sidebar on single posts and leave it inactive so I can review it.', 'insert-php' ),
 		],
 		'ability_prefix' => 'woody',
+	];
+}
+
+/**
+ * Opt in to the SDK Support Hub: the links shown in the Help form.
+ *
+ * @return array{is_pro: bool, links: array<int, array{icon: string, text: string, url: string}>}
+ */
+function winp_sdk_support_hub() {
+	return [
+		'is_pro' => 'valid' === apply_filters( 'product_woody_license_status', 'invalid' ),
+		'links'  => [
+			[
+				'icon' => 'book-alt',
+				'text' => __( 'Documentation', 'insert-php' ),
+				'url'  => 'https://docs.themeisle.com/collection/2410-woody-code-snippets',
+			],
+			[
+				'icon' => 'groups',
+				'text' => __( 'Community Forum', 'insert-php' ),
+				'url'  => 'https://wordpress.org/support/plugin/insert-php/',
+			],
+		],
 	];
 }
 
@@ -297,6 +321,7 @@ function winp_sdk_register_compatibility( $compatibilities ) {
 add_filter( 'themeisle_sdk_products', 'winp_sdk_register_products' );
 add_filter( WINP_PLUGIN_NAMESPACE . '_about_us_metadata', 'winp_sdk_about_page' );
 add_filter( WINP_PLUGIN_NAMESPACE . '_ai_connect_metadata', 'winp_sdk_ai_connect' );
+add_filter( WINP_PLUGIN_NAMESPACE . '_support_hub_metadata', 'winp_sdk_support_hub' );
 add_filter( 'themeisle_sdk_compatibilities/' . basename( WINP_PLUGIN_DIR ), 'winp_sdk_register_compatibility' );
 
 // Register activation/deactivation hooks.

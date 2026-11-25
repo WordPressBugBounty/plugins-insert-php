@@ -28,18 +28,52 @@ class WINP_Execute_Snippet {
 	public $snippets_locations;
 
 	/**
-	 * Current snippet ID being executed.
-	 * 
-	 * @var int Current snippet ID being executed (for error handling).
-	 */
-	private static $current_snippet_id = 0;
-
-	/**
 	 * Indicates whether shutdown handler has been registered.
 	 * 
 	 * @var bool Whether shutdown handler has been registered.
 	 */
 	private static $shutdown_registered = false;
+
+	/**
+	 * Snippets being run, innermost last, as [ ID, code hash, modified time, clearable, attributable ].
+	 *
+	 * Snippet code can overwrite any local variable, so the clean-up and the error attribution read this instead.
+	 *
+	 * @var array<int, array{0:int,1:string,2:string,3:bool,4:bool}>
+	 */
+	private static $run_stack = [];
+
+	/**
+	 * How many Throwable owners are remembered.
+	 */
+	private const MAX_THROWN_OWNERS = 20;
+
+	/**
+	 * Pending error notices kept per snippet.
+	 */
+	public const MAX_PENDING_ERROR_NOTICES_PER_SNIPPET = 3;
+
+	/**
+	 * Characters of an error message kept in notices, emails and the last-error record.
+	 */
+	private const ERROR_MESSAGE_MAX_LENGTH = 1000;
+
+	/**
+	 * Pending error notices kept overall.
+	 */
+	public const MAX_PENDING_ERROR_NOTICES = 20;
+
+	/**
+	 * Minimum seconds between two last-error record writes for a snippet whose code is unchanged.
+	 */
+	public const ERROR_RECORD_MIN_INTERVAL = 60;
+
+	/**
+	 * The innermost snippet run each Throwable left, as [ ID, Throwable ] pairs, oldest first.
+	 *
+	 * @var array<int, array{0:int,1:Throwable}>
+	 */
+	private static $thrown_owners = [];
 
 	/**
 	 * Tracked executed snippets on current page.
@@ -71,20 +105,7 @@ class WINP_Execute_Snippet {
 	public function __construct() {
 		self::$instance = $this;
 		
-		// Check if this is an AJAX validation request and skip the snippet being validated.
-		if ( wp_doing_ajax() 
-			&& isset( $_POST['action'] ) && 'wbcr_inp_ajax_validate_snippet' === $_POST['action'] 
-			&& isset( $_POST['post_id'] ) ) {
-			$validating_snippet_id = (int) $_POST['post_id'];
-			add_filter(
-				'winp_skip_snippet_execution',
-				function ( $should_skip, $snippet_id ) use ( $validating_snippet_id ) {
-					return $should_skip || $snippet_id === $validating_snippet_id;
-				},
-				1,
-				2
-			);
-		}
+		$this->register_validation_skip();
 
 		if ( ! defined( 'WINP_UPLOAD_DIR' ) ) {
 			$dir = wp_upload_dir();
@@ -116,6 +137,45 @@ class WINP_Execute_Snippet {
 
 		global $winp_snippets_locations;
 		$this->snippets_locations = new WINP_Insertion_Locations();
+	}
+
+	/**
+	 * Skip the snippet being validated over AJAX when the request is authorised.
+	 *
+	 * @return void
+	 */
+	public function register_validation_skip() {
+		if ( wp_doing_ajax() 
+			&& isset( $_POST['action'] ) && 'wbcr_inp_ajax_validate_snippet' === $_POST['action'] 
+			&& isset( $_POST['post_id'] ) ) {
+			$validating_snippet_id = (int) $_POST['post_id'];
+			add_filter(
+				'winp_skip_snippet_execution',
+				function ( $should_skip, $snippet_id ) use ( $validating_snippet_id ) {
+					return $should_skip || ( $snippet_id === $validating_snippet_id && $this->is_authorised_validation_request( $validating_snippet_id ) );
+				},
+				1,
+				2
+			);
+		}
+	}
+
+	/**
+	 * Whether the current request is an authorised validation request for the snippet.
+	 *
+	 * @param int $snippet_id Snippet ID.
+	 * @return bool
+	 */
+	private function is_authorised_validation_request( $snippet_id ) {
+		if ( ! function_exists( 'wp_verify_nonce' ) || ! WINP_Plugin::app()->current_user_car() ) {
+			return false;
+		}
+
+		if ( ! isset( $_POST['nonce'] ) || ! is_string( $_POST['nonce'] ) ) {
+			return false;
+		}
+
+		return (bool) wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['nonce'] ) ), 'winp_validate_snippet_' . $snippet_id );
 	}
 
 	/**
@@ -214,7 +274,7 @@ class WINP_Execute_Snippet {
 			$paragraph_number = 1;
 		}
 
-		if ( $content && $snippet_content && $paragraphs && $paragraph_number <= count( $paragraphs ) ) {
+		if ( $content && '' !== (string) $snippet_content && $paragraphs && $paragraph_number <= count( $paragraphs ) ) {
 			$offset = 0;
 			foreach ( $paragraphs as $paragraph_key => $paragraph ) {
 				$position = strpos( $content, $paragraph, $offset ); // Позиция тега параграфа
@@ -768,11 +828,13 @@ class WINP_Execute_Snippet {
 	 * @param bool   $catch_output Whether to attempt to suppress the output of execution using buffers.
 	 *
 	 * @return mixed        The result of the code execution
+	 *
+	 * @throws Throwable When the snippet code throws.
 	 */
 	public function executeSnippet( $code, $id = 0, $catch_output = true ) {
 		$id = (int) $id;
 
-		if ( ! $id || empty( $code ) ) {
+		if ( ! $id || ( empty( $code ) && '0' !== $code ) ) {
 			return false;
 		}
 
@@ -786,40 +848,208 @@ class WINP_Execute_Snippet {
 			return false;
 		}
 
-		$snippet_type  = WINP_Helper::getMetaOption( $id, 'snippet_type', true );
+		$snippet_type = WINP_Helper::getMetaOption( $id, 'snippet_type', true );
+
+		// Only a universal snippet can run the code `0`; eval() of it as PHP is a parse error.
+		if ( WINP_SNIPPET_TYPE_UNIVERSAL !== $snippet_type && '0' === $code ) {
+			if ( $catch_output ) {
+				ob_end_clean();
+			}
+
+			return false;
+		}
+
 		$is_executable = in_array( $snippet_type, [ WINP_SNIPPET_TYPE_PHP, WINP_SNIPPET_TYPE_UNIVERSAL ], true );
 
 		if ( $is_executable ) {
 			// Preserve the active snippet context if execution terminates the request.
-			self::$current_snippet_id = $id;
 			WINP_Error_Handler::init();
 			WINP_Error_Handler::set_current_snippet( $id, $snippet->post_title );
-
-			// Register shutdown function once to catch fatal errors.
-			if ( ! self::$shutdown_registered ) {
-				register_shutdown_function( [ $this, 'handle_snippet_shutdown' ] );
-				self::$shutdown_registered = true;
-			}
 		}
 
-		if ( WINP_SNIPPET_TYPE_UNIVERSAL === $snippet_type ) {
-			$result = eval( WINP_Code_Validator::get_universal_eval_code( $code ) );
-		} elseif ( WINP_SNIPPET_TYPE_PHP === $snippet_type ) {
-			$result = eval( $code );
-		} else {
-			$result = ! empty( $code );
+		self::begin_run( $id, $snippet, $is_executable, $is_executable );
+
+		try {
+			if ( WINP_SNIPPET_TYPE_UNIVERSAL === $snippet_type ) {
+				$result = eval( WINP_Code_Validator::get_universal_eval_code( $code ) );
+			} elseif ( WINP_SNIPPET_TYPE_PHP === $snippet_type ) {
+				$result = eval( $code );
+			} else {
+				$result = ! empty( $code );
+			}
+		} catch ( Throwable $e ) {
+			self::end_run( false, $e );
+
+			throw $e;
 		}
 
 		if ( $is_executable ) {
-			self::$current_snippet_id = 0;
 			WINP_Error_Handler::clear_current_snippet();
 		}
+
+		self::end_run( true );
 
 		if ( $catch_output ) {
 			ob_end_clean();
 		}
 
 		return $result;
+	}
+
+	/**
+	 * Remember which snippet is about to run.
+	 *
+	 * @param mixed $snippet_id Snippet ID.
+	 * @param mixed $snippet    Snippet post.
+	 * @param bool  $clearable    Whether a clean run may clear the error record.
+	 * @param bool  $attributable Whether a fatal error during the run is blamed on the snippet.
+	 *
+	 * @return void
+	 */
+	public static function begin_run( $snippet_id, $snippet, bool $clearable = true, bool $attributable = true ): void {
+		$content  = $snippet instanceof WP_Post ? $snippet->post_content : null;
+		$modified = $snippet instanceof WP_Post ? $snippet->post_modified_gmt : '';
+
+		self::$run_stack[] = [
+			(int) $snippet_id,
+			is_string( $content ) ? md5( $content ) : '',
+			$modified,
+			$clearable && is_string( $content ),
+			$attributable,
+		];
+
+		if ( $attributable && ! self::$shutdown_registered ) {
+			register_shutdown_function( [ WINP_Plugin::app()->get_execute_object(), 'handle_snippet_shutdown' ] );
+			self::$shutdown_registered = true;
+		}
+	}
+
+	/**
+	 * ID of the innermost running snippet that fatal errors are blamed on.
+	 *
+	 * @return int
+	 */
+	private static function get_running_snippet_id(): int {
+		for ( $i = count( self::$run_stack ) - 1; $i >= 0; $i-- ) {
+			if ( self::$run_stack[ $i ][4] ) {
+				return self::$run_stack[ $i ][0];
+			}
+		}
+
+		return 0;
+	}
+
+	/**
+	 * Finish the run started by begin_run() and clear the snippet's error record after a clean run.
+	 *
+	 * @param bool           $clean  Whether the snippet ran without error.
+	 * @param Throwable|null $thrown What the run threw, if anything.
+	 *
+	 * @return void
+	 */
+	public static function end_run( bool $clean, ?Throwable $thrown = null ): void {
+		$entry = array_pop( self::$run_stack );
+
+		if ( null !== $thrown ) {
+			self::record_thrown( $entry, $thrown );
+		}
+
+		if ( ! $clean || ! is_array( $entry ) || ! $entry[3] || $entry[0] <= 0 ) {
+			return;
+		}
+
+		try {
+			self::clear_stale_error_record( $entry[0], $entry[1], $entry[2] );
+		} catch ( Throwable $e ) {
+			unset( $e );
+		}
+	}
+
+	/**
+	 * Make a Throwable the newest owner entry; a known one keeps its owner, a new one gets the popped run.
+	 *
+	 * @param array<int, mixed>|null $entry  Run stack entry that ended.
+	 * @param Throwable              $thrown What the run threw.
+	 *
+	 * @return void
+	 */
+	private static function record_thrown( $entry, Throwable $thrown ): void {
+		foreach ( self::$thrown_owners as $index => $owner ) {
+			if ( $owner[1] === $thrown ) {
+				array_splice( self::$thrown_owners, $index, 1 );
+				self::$thrown_owners[] = $owner;
+
+				return;
+			}
+		}
+
+		if ( ! is_array( $entry ) || ! $entry[4] || $entry[0] <= 0 ) {
+			return;
+		}
+
+		self::$thrown_owners[] = [ $entry[0], $thrown ];
+
+		if ( count( self::$thrown_owners ) > self::MAX_THROWN_OWNERS ) {
+			array_shift( self::$thrown_owners );
+		}
+	}
+
+	/**
+	 * The snippet that owns a Throwable: the innermost one it left.
+	 *
+	 * @param Throwable $thrown Throwable.
+	 *
+	 * @return int Snippet ID, or 0 when none is recorded.
+	 */
+	public static function get_thrown_owner( Throwable $thrown ): int {
+		foreach ( self::$thrown_owners as $owner ) {
+			if ( $owner[1] === $thrown ) {
+				return $owner[0];
+			}
+		}
+
+		return 0;
+	}
+
+	/**
+	 * Delete the stored error record of a snippet once its code has changed.
+	 *
+	 * @param int    $snippet_id Snippet ID.
+	 * @param string $code_hash  MD5 of the code when the run started.
+	 * @param string $modified   Modification time (GMT) when the run started.
+	 *
+	 * @return void
+	 */
+	private static function clear_stale_error_record( int $snippet_id, string $code_hash, string $modified ): void {
+		$record = get_post_meta( $snippet_id, 'wbcr_inp_snippet_last_error', true );
+
+		if ( ! is_array( $record ) ) {
+			return;
+		}
+
+		$remove = isset( $record['code_hash'] ) && is_string( $record['code_hash'] )
+			? $code_hash !== $record['code_hash']
+			: ! isset( $record['modified_gmt'] ) || $record['modified_gmt'] !== $modified;
+
+		if ( $remove ) {
+			delete_post_meta( $snippet_id, 'wbcr_inp_snippet_last_error' );
+		}
+	}
+
+	/**
+	 * Whether a stored error record describes code or a save that is no longer current.
+	 *
+	 * @param array<string, mixed> $record Stored last-error record.
+	 * @param WP_Post              $post   Snippet post.
+	 *
+	 * @return bool
+	 */
+	public static function is_error_record_stale( array $record, WP_Post $post ): bool {
+		if ( ! isset( $record['modified_gmt'] ) || $record['modified_gmt'] !== $post->post_modified_gmt ) {
+			return true;
+		}
+
+		return isset( $record['code_hash'] ) && is_string( $record['code_hash'] ) && md5( $post->post_content ) !== $record['code_hash'];
 	}
 
 	/**
@@ -830,16 +1060,36 @@ class WINP_Execute_Snippet {
 	public function handle_snippet_shutdown() {
 		$error = error_get_last();
 
-		// If there's a fatal error and a snippet was being executed, check if it's from the snippet.
-		if ( self::$current_snippet_id && $error && in_array( $error['type'], [ E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR ] ) ) {
-			// Only log if the error originated from the snippet code itself.
-			if ( $this->is_error_from_snippet( $error ) ) {
-				$this->log_snippet_error( self::$current_snippet_id, $error );
+		if ( $error && in_array( $error['type'], [ E_ERROR, E_PARSE, E_CORE_ERROR, E_COMPILE_ERROR, E_USER_ERROR ] ) ) {
+			$id = $this->resolve_error_snippet_id( $error );
+
+			if ( $id ) {
+				$this->log_snippet_error( $id, $error );
 			}
 		}
-		
-		// Clear the snippet ID after processing.
-		self::$current_snippet_id = 0;
+	}
+
+	/**
+	 * Work out which snippet a fatal error belongs to.
+	 *
+	 * @param array<string, mixed> $error Error details.
+	 *
+	 * @return int Snippet ID, or 0 when no snippet is to blame.
+	 */
+	private function resolve_error_snippet_id( array $error ): int {
+		$last = end( self::$thrown_owners );
+
+		if (
+			false !== $last
+			&& isset( $error['file'], $error['line'], $error['message'] )
+			&& $error['file'] === $last[1]->getFile()
+			&& (int) $error['line'] === $last[1]->getLine()
+			&& 0 === strpos( (string) $error['message'], 'Uncaught ' )
+		) {
+			return $last[0];
+		}
+
+		return $this->is_error_from_snippet( $error ) ? self::get_running_snippet_id() : 0;
 	}
 
 	/**
@@ -865,6 +1115,67 @@ class WINP_Execute_Snippet {
 	}
 
 	/**
+	 * Store the last fatal error of a snippet as {message, line, time_gmt, modified_gmt, code_hash}.
+	 *
+	 * The snippet's post_modified_gmt and an md5 of its code are kept so an edit can be told from the error even within the same second.
+	 *
+	 * @param int    $snippet_id Snippet ID.
+	 * @param string $message    Error message; a stack trace is cut off.
+	 * @param int    $line       Line number of the error.
+	 *
+	 * @return void
+	 */
+	public function record_snippet_error( $snippet_id, $message, $line ) {
+		$snippet_id = (int) $snippet_id;
+
+		if ( WINP_SNIPPETS_POST_TYPE !== get_post_type( $snippet_id ) ) {
+			return;
+		}
+
+		$message   = (string) preg_replace( '/\s*Stack trace:.*$/s', '', (string) $message );
+		$message   = (string) preg_replace( "/ in [^\\n]*? : eval\\(\\)'d code/", ' in the snippet code', $message );
+		$message   = $this->shorten_error_message( trim( str_replace( [ ABSPATH, wp_normalize_path( ABSPATH ) ], '', $message ) ) );
+		$time      = gmdate( 'Y-m-d H:i:s' );
+		$modified  = (string) get_post_field( 'post_modified_gmt', $snippet_id );
+		$stored    = get_post_meta( $snippet_id, 'wbcr_inp_snippet_last_error', true );
+		$code_hash = md5( (string) get_post_field( 'post_content', $snippet_id, 'raw' ) );
+
+		if (
+			is_array( $stored )
+			&& isset( $stored['message'], $stored['line'], $stored['time_gmt'] )
+			&& isset( $stored['modified_gmt'] )
+			&& $stored['modified_gmt'] === $modified
+			&& isset( $stored['code_hash'] )
+			&& $stored['code_hash'] === $code_hash
+		) {
+			$age = time() - (int) strtotime( $stored['time_gmt'] . ' UTC' );
+
+			if (
+				$age < self::ERROR_RECORD_MIN_INTERVAL
+				|| (
+					$message === $stored['message']
+					&& (int) $line === (int) $stored['line']
+					&& $age < HOUR_IN_SECONDS
+				)
+			) {
+				return;
+			}
+		}
+
+		update_post_meta(
+			$snippet_id,
+			'wbcr_inp_snippet_last_error',
+			[
+				'message'      => $message,
+				'line'         => (int) $line,
+				'time_gmt'     => $time,
+				'modified_gmt' => $modified,
+				'code_hash'    => $code_hash,
+			]
+		);
+	}
+
+	/**
 	 * Log snippet error via admin notice
 	 *
 	 * @param int                  $snippet_id Snippet ID.
@@ -877,21 +1188,18 @@ class WINP_Execute_Snippet {
 		if ( ! isset( $error['message'], $error['file'], $error['line'] ) ) {
 			return;
 		}
-		
+
+		// Extract the main error message (before stack trace).
+		$error_message = trim( (string) preg_replace( '/\s*Stack trace:.*$/s', '', $error['message'] ) );
+
 		// Generate unique notice ID based on snippet ID and error details.
-		$error_signature = md5( $snippet_id . $error['message'] . $error['file'] . $error['line'] );
+		$error_signature = md5( $snippet_id . $error_message . $error['file'] . $error['line'] );
+		$error_message   = $this->shorten_error_message( $error_message );
 		$notice_id       = 'snippet_error_' . $error_signature;
 
 		// Get snippet title for better context.
 		$snippet       = get_post( $snippet_id );
 		$snippet_title = $snippet ? $snippet->post_title : "ID {$snippet_id}";
-
-		// Extract the main error message (before stack trace).
-		$error_message = $error['message'];
-		if ( strpos( $error_message, ' Stack trace:' ) !== false ) {
-			$error_message = substr( $error_message, 0, strpos( $error_message, ' Stack trace:' ) );
-		}
-		$error_message = trim( $error_message );
 
 		// Shorten file path for readability.
 		$file_path = str_replace( ABSPATH, '', $error['file'] );
@@ -924,18 +1232,169 @@ class WINP_Execute_Snippet {
 			$pending_notices = [];
 		}
 
-		// Only add if not already present (avoid race conditions).
-		if ( ! isset( $pending_notices[ $notice_id ] ) ) {
-			$pending_notices[ $notice_id ] = [
-				'message' => $message,
-				'type'    => 'error',
-			];
-			
-			update_option( 'winp_pending_error_notices', $pending_notices, false );
+		$code_hash = md5( (string) get_post_field( 'post_content', $snippet_id, 'raw' ) );
+		$changed   = false;
 
-			// Send email notification if enabled and this is a new error.
+		// The same error after an edit belongs to the new code.
+		if (
+			isset( $pending_notices[ $notice_id ] )
+			&& is_array( $pending_notices[ $notice_id ] )
+			&& isset( $pending_notices[ $notice_id ]['code_hash'] )
+			&& $pending_notices[ $notice_id ]['code_hash'] !== $code_hash
+		) {
+			$pending_notices[ $notice_id ]['code_hash'] = $code_hash;
+			$changed                                    = true;
+		}
+
+		$remaining       = self::drop_outdated_pending_notices( $pending_notices );
+		$remaining       = $this->drop_dismissed_pending_notices( $remaining, $notice_id );
+		$changed         = $changed || count( $remaining ) < count( $pending_notices );
+		$pending_notices = $remaining;
+
+		$is_pending = isset( $pending_notices[ $notice_id ] );
+		$added      = false;
+
+		// Only add if not already present (avoid race conditions).
+		if ( ! $is_pending && ! $this->is_notice_dismissed( $notice_id ) && $this->can_add_pending_notice( $pending_notices, (int) $snippet_id ) ) {
+			$pending_notices[ $notice_id ] = [
+				'message'    => $message,
+				'type'       => 'error',
+				'snippet_id' => (int) $snippet_id,
+				'code_hash'  => $code_hash,
+			];
+
+			update_option( 'winp_pending_error_notices', $pending_notices, false );
+			$is_pending = true;
+			$added      = true;
+		} elseif ( $changed ) {
+			update_option( 'winp_pending_error_notices', $pending_notices, false );
+		}
+
+		if ( $is_pending && ! $this->is_notice_dismissed( $notice_id ) && ( $added || isset( $pending_notices[ $notice_id ]['code_hash'] ) ) ) {
 			$this->send_error_email( $notice_id, $snippet_id, $snippet_title, $error_message, $file_path, $error['line'], $edit_link );
 		}
+
+		$this->record_snippet_error( $snippet_id, $error['message'], $error['line'] );
+	}
+
+	/**
+	 * Strip control characters and cut an error message to the stored length.
+	 *
+	 * @param string $message Error message.
+	 *
+	 * @return string
+	 */
+	private function shorten_error_message( string $message ): string {
+		$message = trim( (string) preg_replace( '/ ?[\x00-\x1F\x7F]+ ?/', ' ', $message ) );
+
+		return mb_substr( $message, 0, self::ERROR_MESSAGE_MAX_LENGTH );
+	}
+
+	/**
+	 * Whether the admin dismissed the notice and the dismissal still holds.
+	 *
+	 * @param string                    $notice_id Notice ID.
+	 * @param array<string, mixed>|null $dismissed Already loaded dismissed notices; loaded from the option when null.
+	 *
+	 * @return bool
+	 */
+	private function is_notice_dismissed( string $notice_id, ?array $dismissed = null ): bool {
+		$dismissed = $dismissed ?? get_option( 'winp_dismissed_notices', [] );
+		if ( ! is_array( $dismissed ) ) {
+			return false;
+		}
+
+		$expires = $dismissed[ 'winp_notice_' . $notice_id ] ?? null;
+
+		return null !== $expires && ( 0 === (int) $expires || (int) $expires > time() );
+	}
+
+	/**
+	 * Remove the pending notices logged for code their snippet no longer has.
+	 *
+	 * Entries without a code hash (older versions) are kept.
+	 *
+	 * @param array<string, mixed> $pending_notices Current pending notices.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public static function drop_outdated_pending_notices( array $pending_notices ): array {
+		$hashes = [];
+
+		foreach ( $pending_notices as $id => $notice ) {
+			if ( ! is_array( $notice ) || ! isset( $notice['snippet_id'], $notice['code_hash'] ) ) {
+				continue;
+			}
+
+			$snippet_id = (int) $notice['snippet_id'];
+			if ( ! isset( $hashes[ $snippet_id ] ) ) {
+				$hashes[ $snippet_id ] = md5( (string) get_post_field( 'post_content', $snippet_id, 'raw' ) );
+			}
+
+			if ( $notice['code_hash'] !== $hashes[ $snippet_id ] ) {
+				unset( $pending_notices[ $id ] );
+			}
+		}
+
+		return $pending_notices;
+	}
+
+	/**
+	 * Remove the pending notices the admin dismissed, which otherwise stay until the next admin request.
+	 *
+	 * @param array<string, mixed> $pending_notices Current pending notices.
+	 * @param string               $keep_id         Notice ID to keep, so a dismissed error that repeats is not logged as new.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function drop_dismissed_pending_notices( array $pending_notices, string $keep_id ): array {
+		$dismissed = get_option( 'winp_dismissed_notices', [] );
+		if ( ! is_array( $dismissed ) ) {
+			return $pending_notices;
+		}
+
+		foreach ( array_keys( $pending_notices ) as $id ) {
+			if ( $id !== $keep_id && $this->is_notice_dismissed( (string) $id, $dismissed ) ) {
+				unset( $pending_notices[ $id ] );
+			}
+		}
+
+		return $pending_notices;
+	}
+
+	/**
+	 * Whether a new pending error notice fits under the overall and per-snippet caps.
+	 *
+	 * @param array<string, mixed> $pending_notices Current pending notices.
+	 * @param int                  $snippet_id      Snippet ID.
+	 *
+	 * @return bool
+	 */
+	private function can_add_pending_notice( array $pending_notices, int $snippet_id ): bool {
+		$total       = 0;
+		$for_snippet = 0;
+		$can_run     = [];
+
+		// Entries from older versions have no snippet ID and only leave on dismissal, so they are not counted.
+		foreach ( $pending_notices as $notice ) {
+			if ( ! is_array( $notice ) || ! isset( $notice['snippet_id'] ) ) {
+				continue;
+			}
+
+			$notice_snippet = (int) $notice['snippet_id'];
+			if ( ! isset( $can_run[ $notice_snippet ] ) ) {
+				$can_run[ $notice_snippet ] = 'publish' === get_post_status( $notice_snippet ) && (bool) get_post_meta( $notice_snippet, 'wbcr_inp_snippet_activate', true );
+			}
+
+			if ( $can_run[ $notice_snippet ] ) {
+				++$total;
+			}
+			if ( $notice_snippet === $snippet_id ) {
+				++$for_snippet;
+			}
+		}
+
+		return $total < self::MAX_PENDING_ERROR_NOTICES && $for_snippet < self::MAX_PENDING_ERROR_NOTICES_PER_SNIPPET;
 	}
 
 	/**
@@ -975,6 +1434,11 @@ class WINP_Execute_Snippet {
 			return;
 		}
 
+		$snippet_key = 'snippet_' . (int) $snippet_id;
+		if ( isset( $emailed_errors[ $snippet_key ] ) && (int) $emailed_errors[ $snippet_key ] > time() - HOUR_IN_SECONDS ) {
+			return;
+		}
+
 		// Clean up old entries (older than 30 days).
 		$thirty_days_ago = time() - ( 30 * DAY_IN_SECONDS );
 		foreach ( $emailed_errors as $hash => $timestamp ) {
@@ -995,12 +1459,14 @@ class WINP_Execute_Snippet {
 			'Content-Type: text/html; charset=UTF-8',
 		];
 
-		// Send email.
-		$sent = wp_mail( $email_address, $subject, $email_body, $headers );
+		// Reserve before sending so overlapping requests do not send the same email.
+		$emailed_errors[ $error_signature ] = time();
+		$emailed_errors[ $snippet_key ]     = time();
+		update_option( 'winp_emailed_errors', $emailed_errors, false );
 
-		// If email sent successfully, mark this error as emailed.
-		if ( $sent ) {
-			$emailed_errors[ $error_signature ] = time();
+		// A failed send releases only the signature, so the snippet is retried at most once an hour.
+		if ( ! wp_mail( $email_address, $subject, $email_body, $headers ) ) {
+			unset( $emailed_errors[ $error_signature ] );
 			update_option( 'winp_emailed_errors', $emailed_errors, false );
 		}
 	}
@@ -1438,6 +1904,9 @@ class WINP_Execute_Snippet {
 	 */
 	public function get_date_timestamp( $value ) {
 		if ( is_object( $value ) ) {
+			if ( isset( $value->type ) && 'absolute' === $value->type ) {
+				return isset( $value->timestamp ) && is_numeric( $value->timestamp ) ? (int) $value->timestamp : 0;
+			}
 			if ( ! isset( $value->units ) || ! isset( $value->unitsCount ) ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase
 				return 0;
 			}

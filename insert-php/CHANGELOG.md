@@ -1,3 +1,7 @@
+#####   Version 2.8.1 (2026-11-25)
+
+- Updated dependencies
+
 ####   Version 2.8.0 (2026-11-25)
 
 - Added AI abilities to trash and restore snippets, restore revisions, read the available locations and condition options, and read the last error of a snippet.

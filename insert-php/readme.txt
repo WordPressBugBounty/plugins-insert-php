@@ -2,9 +2,9 @@
 Contributors: themeisle
 Tags: code snippets, php, insert php, header footer, custom css
 Requires at least: 5.6
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.8.1
+Stable tag: 2.8.2
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -280,6 +280,13 @@ The plugin doesn’t support multi-sites setup.
 7. Use custom shortcode names for reusing snippets
 
 == Changelog ==
+
+#####   Version 2.8.2 (2026-12-28)
+
+- Updated dependencies
+
+
+
 
 #####   Version 2.8.1 (2026-11-25)
 

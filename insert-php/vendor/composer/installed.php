@@ -1,9 +1,9 @@
 <?php return array(
     'root' => array(
         'name' => 'codeinwp/insert-php',
-        'pretty_version' => 'v2.8.1',
-        'version' => '2.8.1.0',
-        'reference' => 'fa4992b5fcf80355917d70cd8457a51eabb009e2',
+        'pretty_version' => 'v2.8.2',
+        'version' => '2.8.2.0',
+        'reference' => 'f3b735d089d3da6cb1f1674518b8bd3d9b294f24',
         'type' => 'library',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -11,18 +11,18 @@
     ),
     'versions' => array(
         'codeinwp/insert-php' => array(
-            'pretty_version' => 'v2.8.1',
-            'version' => '2.8.1.0',
-            'reference' => 'fa4992b5fcf80355917d70cd8457a51eabb009e2',
+            'pretty_version' => 'v2.8.2',
+            'version' => '2.8.2.0',
+            'reference' => 'f3b735d089d3da6cb1f1674518b8bd3d9b294f24',
             'type' => 'library',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
             'dev_requirement' => false,
         ),
         'codeinwp/themeisle-sdk' => array(
-            'pretty_version' => '3.3.73',
-            'version' => '3.3.73.0',
-            'reference' => 'f242bafc4d216bcb1957d800bf9bde679514d137',
+            'pretty_version' => '3.3.76',
+            'version' => '3.3.76.0',
+            'reference' => 'b80276205690d54a1bd83ebe47bd3bde5921591e',
             'type' => 'library',
             'install_path' => __DIR__ . '/../codeinwp/themeisle-sdk',
             'aliases' => array(),

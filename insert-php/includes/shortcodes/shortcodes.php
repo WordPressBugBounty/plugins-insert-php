@@ -113,18 +113,12 @@ class WINP_SnippetShortcode {
 	 */
 	public function filter_attributes( $attr, $post_id ) {
 		if ( ! empty( $attr ) ) {
-			$available_tags = WINP_Helper::getMetaOption( $post_id, 'snippet_tags', null );
-
-			if ( ! empty( $available_tags ) ) {
-				$available_tags = explode( ',', $available_tags );
-				$available_tags = array_map( 'trim', $available_tags );
-			}
+			$snippet_tags   = WINP_Helper::getMetaOption( $post_id, 'snippet_tags', null );
+			$available_tags = empty( $snippet_tags ) ? [] : array_map( 'trim', explode( ',', $snippet_tags ) );
+			$is_js          = WINP_SNIPPET_TYPE_JS === WINP_Helper::get_snippet_type( $post_id );
 
 			foreach ( $attr as $name => $value ) {
-				$is_allow_attr = in_array( $name, [ 'id', 'title' ] );
-				$validate_name = preg_match( '/^[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*/', $name );
-
-				if ( ! $is_allow_attr && ( ( ! empty( $available_tags ) && ! in_array( $name, $available_tags ) ) || ! $validate_name ) ) {
+				if ( ! $this->is_attribute_allowed( (string) $name, $available_tags, $is_js ) ) {
 					unset( $attr[ $name ] );
 				} else {
 					// issue PCS-1
@@ -155,6 +149,39 @@ class WINP_SnippetShortcode {
 		}
 
 		return $attr;
+	}
+
+	/**
+	 * Check whether a shortcode attribute may reach the snippet.
+	 *
+	 * JavaScript snippets print attributes as global variables, so visitors who can
+	 * store a shortcode must not be able to choose the names.
+	 *
+	 * @param string             $name           Attribute name.
+	 * @param array<int, string> $available_tags Attribute names declared on the snippet.
+	 * @param bool               $is_js          Whether the snippet is a JavaScript snippet.
+	 *
+	 * @return bool
+	 */
+	private function is_attribute_allowed( string $name, array $available_tags, bool $is_js ): bool {
+		// Assigning window.location navigates, and runs javascript: URLs.
+		if ( $is_js && 'location' === $name ) {
+			return false;
+		}
+
+		if ( in_array( $name, [ 'id', 'title' ], true ) ) {
+			return true;
+		}
+
+		if ( ! preg_match( '/^[a-zA-Z_\x7f-\xff][a-zA-Z0-9_\x7f-\xff]*$/D', $name ) ) {
+			return false;
+		}
+
+		if ( empty( $available_tags ) ) {
+			return ! $is_js;
+		}
+
+		return in_array( $name, $available_tags, true );
 	}
 
 	/**

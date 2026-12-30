@@ -1,9 +1,9 @@
 <?php return array(
     'root' => array(
         'name' => 'codeinwp/insert-php',
-        'pretty_version' => 'v2.8.2',
-        'version' => '2.8.2.0',
-        'reference' => 'f3b735d089d3da6cb1f1674518b8bd3d9b294f24',
+        'pretty_version' => 'v2.8.3',
+        'version' => '2.8.3.0',
+        'reference' => 'df16dcff4856a08a50a2799751c7bcd2ab3dc221',
         'type' => 'library',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -11,9 +11,9 @@
     ),
     'versions' => array(
         'codeinwp/insert-php' => array(
-            'pretty_version' => 'v2.8.2',
-            'version' => '2.8.2.0',
-            'reference' => 'f3b735d089d3da6cb1f1674518b8bd3d9b294f24',
+            'pretty_version' => 'v2.8.3',
+            'version' => '2.8.3.0',
+            'reference' => 'df16dcff4856a08a50a2799751c7bcd2ab3dc221',
             'type' => 'library',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),

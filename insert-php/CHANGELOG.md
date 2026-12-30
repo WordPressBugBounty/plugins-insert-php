@@ -1,3 +1,8 @@
+#####   Version 2.8.3 (2026-12-30)
+
+- Fixed script execution through JavaScript snippet attributes in comment author names.
+- Updated dependencies
+
 #####   Version 2.8.2 (2026-12-28)
 
 - Updated dependencies

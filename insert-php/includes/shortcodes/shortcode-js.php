@@ -40,8 +40,8 @@ class WINP_SnippetShortcodeJs extends WINP_SnippetShortcode {
 
 		$attrs = $this->filter_attributes( $attr, $id );
 
-		// Let users pass arbitrary variables, through shortcode attributes.
-		// @since 2.4.0
+		// Print the allowed attributes (id, title and declared names) as global variables.
+		// @since 2.4.0.
 		$vars = '';
 		foreach ( $attrs as $var => $value ) {
 			$vars .= PHP_EOL . "var {$var} = \"{$value}\";";
